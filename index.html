@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rhomboidal Jumper Lab</title>
+<style>
+:root{color-scheme:dark;--bg:#081521;--pan:#0f2233;--line:#24435c;--tx:#e6f1f8;--mu:#8fabc0;--cy:#3fe0e8;--am:#ffb845}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.5 "Segoe UI",system-ui,sans-serif;padding:16px}
+h1{font:600 26px/1.2 Georgia,serif;margin:0}
+p{margin:4px 0 12px;color:var(--mu)}
+.top{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:12px}
+.pan{background:var(--pan);border:1px solid var(--line);border-radius:6px;padding:12px;min-width:0;overflow-x:auto}
+canvas{width:100%;display:block}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+button,select{background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:4px;padding:6px 12px;font:inherit;cursor:pointer}
+button.go{border-color:var(--cy);color:var(--cy)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--am)}
+.read{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:12px 0}
+.read div{border-left:3px solid var(--cy);background:var(--pan);padding:6px 10px;color:var(--mu)}
+.read b{display:block;font-size:21px;color:var(--tx);font-variant-numeric:tabular-nums}
+.ctl{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:6px 18px}
+.s{display:grid;grid-template-columns:1fr 90px;gap:0 8px}
+.s label{grid-column:1/-1;color:var(--mu)}
+.s input[type=number]{width:100%;background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:4px}
+input[type=range]{accent-color:var(--cy);width:100%}
+table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--line);padding:5px 8px;text-align:left}
+details{margin-top:12px}summary{cursor:pointer;font-weight:600}
+@media(max-width:850px){.top{grid-template-columns:minmax(0,1fr)}}
+[hidden]{display:none!important}
+#demo{position:fixed;left:50%;transform:translateX(-50%);bottom:12px;width:min(720px,calc(100% - 24px));z-index:9;border-color:var(--cy);box-shadow:0 8px 30px #000a;max-height:45vh;overflow:auto}
+#demo .h{display:flex;justify-content:space-between;gap:8px;align-items:center}#demo p{margin:6px 0;color:var(--tx)}#dexit{border-color:#ff5d6c;color:#ff8c96}button:disabled{opacity:.4}
+body.demo{padding-bottom:240px}
+</style>
+</head>
+<body>
+<h1>Rhomboidal Jumper Lab</h1>
+<p>Spring-driven jumping robot, after Lo and Parslew, arXiv:2311.02188. Idealised model: massless links and springs.</p>
+
+<div class="bar"><button class="go" id="dstart">Guided Demo</button><b id="badge"></b></div>
+<div class="pan" id="demo" role="dialog" aria-labelledby="dtitle" hidden>
+<div class="h"><b id="dtitle"></b><button id="dexit">✕ Exit demo</button></div>
+<p id="dtext"></p><p id="dnum" style="color:var(--am)"></p>
+<div class="bar"><button id="dback">Back</button><button id="dplay">Replay</button><button class="go" id="dnext">Next</button></div></div>
+<div class="top">
+<div class="pan">
+  <div class="bar">
+    <select id="mode" aria-label="Spring configuration">
+      <option value="lin">Linear vertical (baseline)</option>
+      <option value="hor">Horizontal diagonal</option>
+      <option value="rot">Torsion springs at knees</option>
+      <option value="dual" selected>Dual diagonal</option>
+      <option value="cus">Custom</option>
+    </select>
+    <span id="cus" hidden><label><input type="checkbox" id="cv" checked> vertical</label> <label><input type="checkbox" id="ch" checked> horizontal</label> <label><input type="checkbox" id="cr"> torsion</label></span>
+    <label><input type="checkbox" id="cmp"> Race against linear</label> <label><input type="checkbox" id="vec" checked> Force arrows</label>
+  </div>
+  <canvas id="sim" height="460" aria-label="Robot animation"></canvas>
+  <div class="bar">
+    <button class="go" id="charge">Charge</button><button class="go" id="launch">Launch</button><button id="reset">Reset</button>
+    <select id="speed" aria-label="Playback speed"><option value="0.2">0.2x</option><option value="0.5">0.5x</option><option value="1" selected>1x</option></select>
+    <span id="state" style="color:var(--am)"></span>
+  </div>
+</div>
+<div class="pan">
+  <b>Force vs displacement</b>
+  <canvas id="graph" height="440" aria-label="Normalised force against displacement"></canvas>
+  <button id="csv">Export data (CSV)</button>
+</div>
+</div>
+
+<div class="read" id="read"></div>
+
+<div class="pan">
+  <div class="bar">
+    <button data-p="lin">Paper Default (Linear)</button><button data-p="dual">Paper Optimal (Dual-Diagonal)</button><button data-p="moon">Lunar Hopper</button>
+    <span>Gravity:</span><button data-g="9.81">Earth</button><button data-g="1.62">Moon</button><button data-g="3.72">Mars</button>
+  </div>
+  <div class="bar">
+    <label><input type="checkbox" id="auto" checked> Auto-tune stiffness for maximum energy (k sliders then set only the ratio)</label>
+    <label><input type="checkbox" id="loss"> Include take-off losses</label>
+  </div>
+  <div class="ctl" id="ctl"></div>
+</div>
+
+<div class="pan" style="margin-top:12px"><b>All configurations with current settings</b><table id="tbl"></table></div>
+
+<details class="pan"><summary>Physics &amp; Equations</summary>
+<p>h = 2L sin(θ/2), w = 2L cos(θ/2), y = h(θ_ini) − h, Δw = w − w(θ_ini).</p><p>F_c = dU/dy = k_v·y + k_h·Δw·tan(θ/2) + 2k_r(θ_ini − θ)/(L cos(θ/2)).</p><p>U = ½k_v y² + ½k_h Δw² + k_r(θ_ini − θ)². The badge compares U with Simpson integration of F_c (600 intervals). It checks that force and energy agree, not that the model matches a real robot.</p><p>H = ηU/(mg). Charging stops at the first F_c = F_max (bisection) or at θ = 2°.</p></details>
+
+<script>
+const $=id=>document.getElementById(id),N=600;
+const P={L:.2,m:1,F:50,kv:125,kh:125,kr:2,th:165,g:9.81,eta:.7};
+const S=[['L','Link length L (m)',.05,.6,.01],['m','Robot mass m (kg)',.1,10,.1],['F','Peak motor force F_max (N)',5,500,1],['kv','Vertical stiffness k_v (N/m)',1,2000,1],['kh','Horizontal stiffness k_h (N/m)',1,2000,1],['kr','Rotational stiffness k_r (N·m/rad)',.1,100,.1],['th','Initial knee angle θ_ini (°)',150,178,1],['g','Gravity g (m/s²)',1,25,.01],['eta','Efficiency when losses are on',.1,1,.05]];
+const NAMES={lin:'Linear',hor:'Horizontal',rot:'Torsion',dual:'Dual diagonal',cus:'Custom'};
+let A,B,phase='idle',prog=0,t=0,trail=[];
+
+function flags(m){return m=='lin'?[1,0,0]:m=='hor'?[0,1,0]:m=='rot'?[0,0,1]:m=='dual'?[1,1,0]:[+$('cv').checked,+$('ch').checked,+$('cr').checked]}
+const RAD=Math.PI/180,TMIN=2*RAD;
+let scrub=null,view=0,parts=[];
+function solve(mode){
+  const L=P.L,d=2*L,t0=P.th*RAD,fl=flags(mode),kv=fl[0]*P.kv,kh=fl[1]*P.kh,kr=fl[2]*P.kr;
+  const at=(th,s=1)=>{
+    const h=d*Math.sin(th/2),w=d*Math.cos(th/2),y=d*Math.sin(t0/2)-h,dw=w-d*Math.cos(t0/2),a=t0-th;
+    const fv=s*kv*y,fh=s*kh*dw*Math.tan(th/2),fr=s*2*kr*a/(L*Math.cos(th/2));
+    return {th,h,w,y,fv,fh,fr,f:fv+fh+fr,U:s*(kv*y*y/2+kh*dw*dw/2+kr*a*a)}
+  };
+  const auto=$('auto').checked,M=2000;let max=0,best={v:-1},end=TMIN,s=1,prev=t0;
+  for(let i=1;i<=M;i++){
+    const th=t0+(TMIN-t0)*i/M,p=at(th);max=Math.max(max,p.f);
+    if(auto){if(max>0&&p.U/max>best.v)best={v:p.U/max,th,s:P.F/max}}
+    else if(p.f>=P.F){let a=prev,b=th;for(let j=0;j<60;j++){const c=(a+b)/2;at(c).f>=P.F?b=c:a=c}end=b;break}
+    prev=th
+  }
+  if(auto){end=best.th;s=best.s}
+  const last=at(end,s),ye=last.y,n=600,dy=ye/n,pts=[];let E=0;
+  for(let i=0;i<=n;i++){
+    const th=2*Math.asin((d*Math.sin(t0/2)-i*dy)/d),p=at(th,s);
+    if(i){const m=at(2*Math.asin((d*Math.sin(t0/2)-(i-.5)*dy)/d),s);E+=dy/6*(pts[i-1].f+4*m.f+p.f)}
+    p.E=E;pts.push(p)
+  }
+  const U=last.U,H=U*($('loss').checked?P.eta:1)/(P.m*P.g);
+  return {mode,fl,pts,e:U,num:E,err:U?Math.abs(E-U)/U*100:0,H,n:U/(P.F*d),d,s}
+}
+function recalc(){
+  const m=$('mode').value;$('cus').hidden=m!='cus';A=solve(m);B=solve('lin');reset();
+  $('tbl').innerHTML='<tr><th>Configuration<th>Energy (J)<th>η<th>Height (m)<th>vs linear</tr>'+Object.keys(NAMES).map(k=>{const r=solve(k);return `<tr><td>${NAMES[k]}<td>${r.e.toFixed(3)}<td>${r.n.toFixed(3)}<td>${r.H.toFixed(3)}<td>${gain(r)}`}).join('');
+  const ok=A.err<.1;$('badge').textContent=(ok?'Physics Verified':'Check failed')+` | Energy Error: ${A.err.toFixed(4)}%`;$('badge').style.color=ok?'#4ee6a0':'#ff5d6c'
+}
+const gain=r=>B.H>0?((r.H/B.H-1)*100).toFixed(1)+'%':'n/a';
+function reset(){phase='idle';prog=0;t=0;trail=[];parts=[];scrub=null;view=0}
+const HT={sim:460,graph:440};
+function canvas(id){
+  const c=$(id),W=c.clientWidth,H=HT[id],k=devicePixelRatio||1;
+  if(c.width!=Math.round(W*k)||c.height!=Math.round(H*k)){c.width=Math.round(W*k);c.height=Math.round(H*k);c.style.height=H+'px'}
+  const x=c.getContext('2d');x.setTransform(k,0,0,k,0,0);x.clearRect(0,0,W,H);x.font='12px system-ui';return [x,W,H]
+}
+const line=(x,a,col,w=2)=>{x.strokeStyle=col;x.lineWidth=w;x.lineCap='round';x.beginPath();a.forEach((p,i)=>i?x.lineTo(...p):x.moveTo(...p));x.stroke()};
+const dot=(x,p,r,col)=>{x.fillStyle=col;x.beginPath();x.arc(p[0],p[1],r,0,7);x.fill()};
+const heat=q=>`hsl(${q<.5?190-300*q:40-90*(q-.5)},95%,58%)`;
+function zig(x,a,b,col){
+  const dx=b[0]-a[0],dy=b[1]-a[1],l=Math.hypot(dx,dy)||1,p=[a];
+  for(let i=1;i<14;i++){const u=i/14,o=i%2?6:-6;p.push([a[0]+dx*u-dy/l*o,a[1]+dy*u+dx/l*o])}
+  p.push(b);x.shadowColor=col;x.shadowBlur=9;line(x,p,col);x.shadowBlur=0
+}
+function coil(x,c,col,q){const p=[];for(let i=0;i<=80;i++){const u=i/80,a=u*(4+3*q)*Math.PI,r=2+12*u;p.push([c[0]+r*Math.cos(a),c[1]+r*Math.sin(a)])}line(x,p,col,1.5)}
+function arrow(x,a,b,col){const g=Math.atan2(b[1]-a[1],b[0]-a[0]),h=v=>[b[0]-8*Math.cos(g+v),b[1]-8*Math.sin(g+v)];line(x,[a,b],col);line(x,[h(.5),b,h(-.5)],col)}
+const flight=r=>{const v=Math.sqrt(2*P.g*r.H);return {v,up:v/P.g,z:t<2*v/P.g?v*t-P.g*t*t/2:0}};
+function pose(r){
+  const n=r.pts.length-1;let i=0,z=0;
+  if(phase=='charge'||phase=='ready')i=prog*n;
+  if(phase=='air'){z=flight(r).z;i=n*Math.max(0,1-t/.08)}
+  if(scrub!=null&&r===A){i=scrub*n;z=0}
+  const p=r.pts[Math.round(i)];return {p,z,q:Math.min(Math.abs(p.f)/P.F,1)}
+}
+function robot(x,r,cx,ground,sc,col,o,ghost){
+  const w=o.p.w*sc,h=o.p.h*sc,foot=ground-o.z*sc,F=[cx,foot],T=[cx,foot-h],L=[cx-w/2,foot-h/2],R=[cx+w/2,foot-h/2],link=[T,L,F,R,T];
+  if(ghost){x.globalAlpha=.4;x.setLineDash([4,4]);line(x,link,col,3);x.setLineDash([]);x.globalAlpha=1;return}
+  x.fillStyle='#0008';x.beginPath();x.ellipse(cx,ground+3,Math.max(8,w/2/(1+o.z*sc/80)),4,0,0,7);x.fill();
+  line(x,link,'#56697a',8);line(x,link,'#b9cbd8',4);line(x,link,col,1);
+  const c=heat(o.q);if(r.fl[0])zig(x,T,F,c);if(r.fl[1])zig(x,L,R,c);if(r.fl[2]){coil(x,L,c,o.q);coil(x,R,c,o.q)}
+  [T,F,L,R].forEach(p=>{dot(x,p,6,'#dbe8f0');dot(x,p,2.5,'#24435c')});
+  x.fillStyle='#34526b';x.fillRect(cx-20,T[1]-20,40,15);dot(x,[cx,T[1]-12],4,col);
+  if($('vec').checked&&phase!='air'){
+    const n=v=>45*v/P.F;
+    if(o.p.f>0){arrow(x,[cx+28,T[1]-n(o.p.f)],[cx+28,T[1]],'#fff');x.fillStyle='#fff';x.fillText('Fc '+o.p.f.toFixed(1)+' N',cx+34,T[1]-8)}
+    if(r.fl[0]&&o.p.fv>0){arrow(x,T,[cx,T[1]+n(o.p.fv)/2],'#4ee6a0');arrow(x,F,[cx,foot-n(o.p.fv)/2],'#4ee6a0')}
+    const th=o.p.fh/Math.tan(o.p.th/2); // tension in the A-D spring
+    if(r.fl[1]&&th>0){arrow(x,L,[L[0]+n(th),L[1]],'#ffb845');arrow(x,R,[R[0]-n(th),R[1]],'#ffb845')}
+  }
+}
+function drawSim(dt){
+  const [x,W,H]=canvas('sim'),ground=H-28,list=$('cmp').checked?[B,A]:[A];
+  const want=phase=='air'?Math.max(A.d*1.8,...list.map(r=>(pose(r).z+r.d)*1.3)):A.d*1.8;
+  view=view?view+(want-view)*Math.min(1,dt*8+.02):want;view=Math.max(view,...list.map(r=>(phase=='air'?pose(r).z:0)+r.d*1.2));
+  const sc=Math.min((ground-25)/view,(W-60)/list.length/(A.d*1.4));
+  const top=(ground-10)/sc;let step=Math.pow(10,Math.floor(Math.log10(top/4)));while(top/step>8)step*=2;
+  for(let v=0;v<=top;v+=step){const Y=ground-v*sc;line(x,[[42,Y],[W,Y]],'#18334a',1);x.fillStyle='#8fabc0';x.fillText(+v.toFixed(2)+' m',2,Y-2)}
+  line(x,[[0,ground],[W,ground]],'#8fabc0',3);
+  list.forEach((r,j)=>{
+    const cx=42+(W-42)*(j+.5)/list.length,col=list.length>1&&!j?'#ffb845':'#3fe0e8',o=pose(r);
+    if(phase=='air'){
+      const f=flight(r),Y=ground-r.H*sc;
+      (trail[j]=trail[j]||[]).push(o.z);trail[j].forEach((z,i)=>{if(i%4==0)dot(x,[cx+34,ground-z*sc],1.5,col)});
+      const g=ground-B.H*sc;x.setLineDash([6,5]);line(x,[[cx-60,g],[cx+60,g]],'#ffb845',1);x.setLineDash([]);
+      x.fillStyle='#ffb845';x.fillText('Linear peak '+B.H.toFixed(2)+' m',cx-55,g+13);
+      if(r!==B)robot(x,r,cx,g,sc,'#ffb845',{p:B.pts[0],z:0},true);
+      if(t>=f.up){robot(x,r,cx,Y,sc,col,{p:r.pts[0],z:0},true);x.fillStyle=col;x.fillText('Apex '+r.H.toFixed(2)+' m',cx-40,Math.max(12,Y-r.d*sc-8))}
+    }
+    robot(x,r,cx,ground,sc,col,o);x.fillStyle=col;x.fillText(NAMES[r.mode],cx-40,ground+19)
+  });
+  if(phase=='air'&&t<dt*1.01)list.forEach((r,j)=>{for(let i=0;i<30;i++)parts.push({j,x:0,y:0,u:(Math.random()-.5)*180,v:-Math.random()*130,a:1})});
+  parts.forEach(p=>{p.x+=p.u*dt;p.y+=p.v*dt;p.v+=300*dt;p.a-=dt*1.4;if(p.a>0){x.globalAlpha=p.a;dot(x,[42+(W-42)*(p.j+.5)/list.length+p.x,ground+Math.min(p.y,0)],2,'#ffd27a');x.globalAlpha=1}});
+  parts=parts.filter(p=>p.a>0)
+}
+let gx=v=>v,gw=1;
+function drawGraph(){
+  const [x,W,H]=canvas('graph'),ymax=Math.max(1.15,...A.pts.map(p=>p.f/P.F*1.05)),X=v=>42+v*(W-55),Y=v=>H-35-v/ymax*(H-50);gw=W;
+  for(let i=0;i<=5;i++){const v=i/5;line(x,[[X(v),Y(0)],[X(v),Y(ymax)]],'#18334a',1);line(x,[[X(0),Y(v)],[X(1),Y(v)]],'#18334a',1);x.fillStyle='#8fabc0';x.fillText(v.toFixed(1),X(v)-8,Y(0)+14);x.fillText(v.toFixed(1),18,Y(v)+4)}
+  x.fillText('y / d',W/2,H-4);x.fillText('F / F_max',2,11);
+  const c=A.pts.map(p=>[X(p.y/A.d),Y(p.f/P.F)]),k=scrub!=null?scrub:phase=='charge'?prog:1,n=Math.round(k*(c.length-1));
+  x.fillStyle='#3fe0e82e';x.beginPath();x.moveTo(X(0),Y(0));c.slice(0,n+1).forEach(p=>x.lineTo(...p));x.lineTo(c[n][0],Y(0));x.fill();
+  x.fillStyle='#4ee6a077'; // bonus: area above the linear reference line
+  A.pts.slice(0,n+1).forEach((p,i)=>{const u=p.y/A.d,f=p.f/P.F;if(f>u)x.fillRect(c[i][0],Y(f),(X(1)-X(0))*A.pts[1].y/A.d+1,Y(u)-Y(f))});
+  x.setLineDash([6,5]);line(x,[[X(0),Y(1)],[X(1),Y(1)]],'#e6f1f8',1);line(x,[[X(0),Y(0)],[X(1),Y(1)]],'#ffb845',1);x.setLineDash([]);
+  x.fillStyle='#e6f1f8';x.fillText('Ideal (area 1.0)',X(.03),Y(1)-6);x.fillStyle='#ffb845';x.fillText('Linear (area 0.5)',X(.7),Y(.62));x.fillStyle='#4ee6a0';x.fillText('Green = bonus over linear line',X(.4),Y(.08));
+  line(x,c,'#3fe0e8',3);
+  const i=scrub!=null?n:phase=='idle'?0:Math.round(prog*(c.length-1)),p=A.pts[i];dot(x,c[i],5,'#fff');
+  if(scrub!=null){const s=`θ ${(p.th/RAD).toFixed(2)}°  F ${p.f.toFixed(2)} N  y ${p.y.toFixed(4)} m`;x.fillStyle='#081521';x.fillRect(46,18,x.measureText(s).width+12,20);x.fillStyle='#fff';x.fillText(s,52,32)}
+}
+function readout(){
+  const o=pose(A),a=[['Stored energy now',o.p.E.toFixed(2)+' J'],['Full-charge energy',A.e.toFixed(2)+' J'],['Efficiency η',A.n.toFixed(3)],['Peak jump height',A.H.toFixed(2)+' m'],['Height vs linear',gain(A)],['Knee angle θ',(o.p.th/RAD).toFixed(1)+'°']];
+  $('read').innerHTML=a.map(v=>`<div>${v[0]}<b>${v[1]}</b></div>`).join('');
+  $('state').textContent={idle:'Press Charge',charge:'Motor charging…',ready:'Latched. Press Launch',air:'Launched'}[phase]+($('auto').checked?` (stiffness × ${A.s.toFixed(2)})`:'')
+}
+let last=0;
+function loop(now){
+  const dt=Math.min((now-last)/1000,.05)*$('speed').value;last=now;
+  if(phase=='charge'){prog=Math.min(1,prog+dt/2);if(prog==1)phase='ready'}
+  if(phase=='air')t+=dt;
+  if(demo>=0&&phase=='ready'&&(wait+=dt)>.3)$('launch').onclick();drawSim(dt);drawGraph();readout();requestAnimationFrame(loop)
+}
+
+S.forEach(([k,n,a,b,s])=>{
+  const e=document.createElement('div');e.className='s';
+  e.innerHTML=`<label for="${k}">${n}</label><input type="range" id="${k}" min="${a}" max="${b}" step="${s}"><input type="number" id="${k}n" aria-label="${n}" min="${a}" max="${b}" step="${s}">`;
+  $('ctl').append(e);
+  const set=v=>{v=parseFloat(v);if(!isFinite(v))return;P[k]=Math.min(b,Math.max(a,v));sync();recalc()};
+  $(k).oninput=ev=>set(ev.target.value);$(k+'n').onchange=ev=>set(ev.target.value)
+});
+function sync(){S.forEach(([k])=>{$(k).value=P[k];$(k+'n').value=P[k]})}
+['mode','cv','ch','cr','auto','loss'].forEach(i=>$(i).onchange=recalc);
+$('cmp').onchange=reset;
+$('charge').onclick=()=>{reset();scrub=null;phase='charge'};
+$('launch').onclick=()=>{if(phase=='ready'){phase='air';t=0;trail=[]}};
+$('reset').onclick=reset;
+document.querySelectorAll('[data-g]').forEach(b=>b.onclick=()=>{P.g=+b.dataset.g;sync();recalc()});
+document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{
+  const p=b.dataset.p;Object.assign(P,{L:.2,m:1,F:50,kv:125,kh:125,kr:2,th:165,g:p=='moon'?1.62:9.81});
+  $('mode').value=p=='lin'?'lin':'dual';$('auto').checked=true;sync();recalc()
+});
+$('csv').onclick=()=>{
+  const s='configuration,theta_deg,y_m,y_over_d,force_N,F_over_Fmax,energy_J\n'+A.pts.map(p=>[A.mode,p.th,p.y,p.y/A.d,p.f,p.f/P.F,p.E].join(',')).join('\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([s],{type:'text/csv'}));a.download=`force_displacement_${A.mode}.csv`;a.click()
+};
+let demo=-1,saved=null,wait=0;
+const STEPS=[
+['lin','The problem','A linear spring reaches peak force only at the very end of the stroke. The area under its line is just a triangle, about half of the ideal rectangle.'],
+['hor','The softening trick','The horizontal spring force rises fast, peaks, then falls toward zero. Watch the curve bend over instead of climbing in a straight line.'],
+['dual','The breakthrough','Vertical and horizontal springs add up to a much flatter curve. The green region is the extra energy compared with the linear reference.'],
+['dual','Race in slow motion','Linear (amber) and dual diagonal (cyan) charge and launch together with the same motor force and mass.']];
+function step(i){
+  if(demo<0)saved={P:{...P},v:['mode','speed'].map(k=>$(k).value),c:['auto','loss','cmp'].map(k=>$(k).checked)};
+  demo=i;wait=0;$('demo').hidden=false;document.body.classList.add('demo');
+  Object.assign(P,{L:.2,m:1,F:50,kv:125,kh:125,kr:2,th:165,g:9.81});sync();
+  $('auto').checked=true;$('loss').checked=false;$('mode').value=STEPS[i][0];$('cmp').checked=i==3;$('speed').value=i==3?'0.2':'1';
+  recalc();
+  $('dtitle').textContent=`Step ${i+1} of 4: ${STEPS[i][1]}`;$('dtext').textContent=STEPS[i][2];
+  $('dnum').textContent=`η = ${A.n.toFixed(3)}, jump height ${A.H.toFixed(2)} m, ${gain(A)} vs linear`;
+  $('dback').disabled=i==0;$('dnext').textContent=i==3?'Finish':'Next';
+  $('charge').onclick();$('sim').scrollIntoView({behavior:'smooth',block:'nearest'})
+}
+function exit(){
+  if(demo<0)return;demo=-1;$('demo').hidden=true;document.body.classList.remove('demo');
+  Object.assign(P,saved.P);['mode','speed'].forEach((k,i)=>$(k).value=saved.v[i]);['auto','loss','cmp'].forEach((k,i)=>$(k).checked=saved.c[i]);sync();recalc()
+}
+$('dstart').onclick=()=>step(0);$('dexit').onclick=exit;$('dplay').onclick=()=>step(demo);
+$('dnext').onclick=()=>demo==3?exit():step(demo+1);$('dback').onclick=()=>step(Math.max(0,demo-1));
+document.addEventListener('keydown',e=>{if(e.key=='Escape')exit()});
+$('graph').onpointermove=$('graph').onpointerdown=e=>{const u=(e.offsetX-42)/(gw-55),ye=A.pts[A.pts.length-1].y/A.d;if(phase!='air')scrub=Math.min(1,Math.max(0,u/ye))};
+$('graph').onpointerleave=()=>scrub=null;
+sync();recalc();requestAnimationFrame(loop);
+</script>
+</body>
+</html>
